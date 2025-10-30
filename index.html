@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SDGs 不塑永續-淨灘</title>
+<style>
+  :root{
+    --header-height:64px;
+    --badge-bg: rgba(255,255,255,0.85);
+    --accent: #0b8f7a;
+    --danger: #ff6b6b;
+    --shadow: 0 6px 18px rgba(0,0,0,0.25);
+  }
+  html,body{
+    height:100%;
+    margin:0;
+    font-family: "Noto Sans TC", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    background: #9fd6ff;
+  }
+  /* 整個遊戲區 */
+  .game-wrap{
+    position:relative;
+    min-height:100vh;
+    display:flex;
+    flex-direction:column;
+    background-image: url('beach.jpg');
+    background-size: cover;
+    background-position: center bottom;
+    background-repeat:no-repeat;
+    /* 如果 beach.jpg 不存在，改用漸層模擬海灘 */
+  }
+  .game-wrap.missing-bg{
+    background-image: linear-gradient(#9ad0ff 0 45%, #f6e8b2 46% 100%);
+  }
+
+  header{
+    height:var(--header-height);
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding:10px 18px;
+    backdrop-filter: blur(4px);
+  }
+  .title{
+    font-weight:800;
+    font-size:20px;
+    color:#083d33;
+    letter-spacing:0.5px;
+  }
+  .status{
+    display:flex;
+    gap:12px;
+    align-items:center;
+  }
+  .status .box{
+    background:var(--badge-bg);
+    padding:6px 10px;
+    border-radius:10px;
+    box-shadow:var(--shadow);
+    font-weight:700;
+    color:#073b36;
+  }
+
+  /* 地面（海灘）區域是視窗下半部，我們用 overlay 放置垃圾 */
+  .playfield{
+    position:relative;
+    flex:1 1 auto;
+    overflow:hidden;
+  }
+
+  /* 垃圾圖示樣式 */
+  .trash{
+    position:absolute;
+    cursor:pointer;
+    user-select:none;
+    transform-origin:center center;
+    transition: transform 160ms ease, opacity 160ms;
+    will-change: transform, opacity;
+    filter: drop-shadow(0 6px 6px rgba(0,0,0,0.25));
+  }
+  .trash img, .trash .svg{
+    display:block;
+    pointer-events:none;
+    width:100%;
+    height:100%;
+  }
+  .trash.small{ width:36px; height:36px;}
+  .trash.medium{ width:56px; height:56px;}
+  .trash.large{ width:86px; height:86px;}
+  .collected{ transform: scale(0.2) rotate(20deg); opacity:0; pointer-events:none; }
+
+  /* 分數浮動動畫 */
+  .score-fly{
+    position:absolute;
+    font-weight:800;
+    font-size:18px;
+    pointer-events:none;
+    transform: translate(-50%,-50%);
+    animation: floatUp 700ms ease forwards;
+    color: #0b8f7a;
+    text-shadow: 0 2px 6px rgba(0,0,0,0.15);
+  }
+  @keyframes floatUp{
+    0% { transform: translate(-50%,-50%) translateY(0); opacity:1; }
+    100% { transform: translate(-50%,-50%) translateY(-60px); opacity:0; }
+  }
+
+  /* 任務成功 overlay */
+  .overlay{
+    position:absolute;
+    inset:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    background: rgba(0,0,0,0.45);
+    z-index:9999;
+    opacity:0;
+    pointer-events:none;
+    transition: opacity 180ms ease;
+  }
+  .overlay.show{ opacity:1; pointer-events:auto; }
+  .panel{
+    background:white;
+    padding:28px;
+    border-radius:12px;
+    box-shadow:var(--shadow);
+    text-align:center;
+    min-width:320px;
+  }
+  .panel h2{ margin:0 0 12px; font-size:22px; color:#083d33;}
+  .panel p{ margin:0 0 18px; color:#333; }
+  .btn{
+    display:inline-block;
+    padding:10px 16px;
+    border-radius:10px;
+    font-weight:700;
+    text-decoration:none;
+    cursor:pointer;
+  }
+  .btn-primary{ background:var(--accent); color:white; border:none; box-shadow:0 6px 12px rgba(11,143,122,0.14);}
+  .btn-secondary{ background:transparent; color:#073b36; border:2px solid rgba(7,59,54,0.08); margin-left:10px; }
+
+  /* 小提示 */
+  .hint{
+    position:absolute;
+    left:12px;
+    bottom:12px;
+    background: rgba(255,255,255,0.85);
+    padding:8px 12px;
+    border-radius:10px;
+    font-size:13px;
+    box-shadow:var(--shadow);
+  }
+
+  /* 響應式 */
+  @media (max-width:520px){
+    .title{ font-size:18px }
+    .trash.large{ width:72px; height:72px; }
+  }
+</style>
+</head>
+<body>
+<div id="game" class="game-wrap">
+  <header>
+    <div class="title">SDGs 不塑永續-淨灘</div>
+    <div class="status">
+      <div class="box" id="scoreBox">分數：0</div>
+      <div class="box" id="remainBox">剩餘：50</div>
+    </div>
+  </header>
+
+  <main class="playfield" id="playfield" aria-label="淨灘遊戲區">
+    <!-- 生成垃圾圖示會插入在這裡 -->
+    <div class="hint">點擊垃圾拾取得分。全部撿完顯示任務成功！</div>
+
+    <div id="overlay" class="overlay" role="dialog" aria-hidden="true">
+      <div class="panel">
+        <h2 id="overlayTitle">任務成功！</h2>
+        <p id="overlayText">你已清理完海灘。分數：<span id="finalScore">0</span></p>
+        <div style="display:flex;justify-content:center;gap:10px;">
+          <button class="btn btn-primary" id="nextBtn">前往下一關</button>
+          <button class="btn btn-secondary" id="retryBtn">重新挑戰</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+/*
+  SDGs 不塑永續-淨灘
+  - 50 個垃圾 (從五種圖示隨機產生)
+  - 位置隨機散佈在視窗的下半部
+  - 隨機角度旋轉
+  - 不同尺寸對應不同分數
+  - 全部拾取顯示任務成功並可前往下一關
+*/
+
+/* ---- 資源設定 ----
+ We try to use images in /images/ if present; otherwise fallback to embedded SVG data URLs.
+  五種垃圾 key: bottle, box, bag, net, cup
+*/
+const IMAGE_FILES = {
+  bottle: 'images/bottle.png',
+  box:    'images/box.png',
+  bag:    'images/bag.png',
+  net:    'images/net.png',
+  cup:    'images/cup.png'
+};
+
+// 內嵌 SVG fallback (data URLs) — 可直接顯示而不需外部檔案
+const SVG_FALLBACK = {
+  bottle: 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="300" viewBox="0 0 120 300"><rect rx="18" width="120" height="300" fill="#cfe9ff"/><rect x="28" y="20" width="64" height="220" rx="10" fill="#7ec8ff"/><rect x="18" y="250" width="84" height="34" rx="8" fill="#4da0ff"/></svg>`),
+  box:    'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" rx="6" fill="#fff2d6"/><path d="M0 10h120" stroke="#e5c08b" stroke-width="6" stroke-linecap="round"/></svg>`),
+  bag:    'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><path d="M20 40 Q60 0 100 40 L92 100 Q60 118 28 100 Z" fill="#ffd1d1"/><rect x="38" y="10" width="44" height="20" rx="10" fill="#ff9fa0"/></svg>`),
+  net:    'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" rx="8" fill="#ffffffaa"/><g stroke="#9fb8ff" stroke-width="2"><path d="M0 0 L120 80"/><path d="M0 80 L120 0"/><path d="M60 0 L60 80"/></g></svg>`),
+  cup:    'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 160"><rect x="20" y="30" width="80" height="100" rx="10" fill="#fff"/><rect x="30" y="10" width="60" height="22" rx="6" fill="#ffd17a"/><path d="M100 60 a16 18 0 1 0 0 36" fill="#fff"/></svg>`)
+};
+
+// 垃圾類型與其尺寸與分數設定
+const TRASH_TYPES = [
+  { key: 'bottle', sizes: { small:10, medium:20, large:30 } }, // 分數會依尺寸對應
+  { key: 'box',    sizes: { small:8,  medium:18, large:28  } },
+  { key: 'bag',    sizes: { small:12, medium:22, large:32 } },
+  { key: 'net',    sizes: { small:6,  medium:14, large:24  } },
+  { key: 'cup',    sizes: { small:5,  medium:12, large:20  } }
+];
+
+const TOTAL_TRASH = 50;
+
+const playfield = document.getElementById('playfield');
+const scoreBox = document.getElementById('scoreBox');
+const remainBox = document.getElementById('remainBox');
+const overlay = document.getElementById('overlay');
+const overlayTitle = document.getElementById('overlayTitle');
+const overlayText = document.getElementById('overlayText');
+const finalScoreEl = document.getElementById('finalScore');
+const nextBtn = document.getElementById('nextBtn');
+const retryBtn = document.getElementById('retryBtn');
+
+let score = 0;
+let collected = 0;
+let trashElements = [];
+
+function useBackgroundFallbackCheck(){
+  // 如果 beach.jpg 無法載入，切換到漸層背景（class .missing-bg）
+  const img = new Image();
+  img.onload = () => { /* background exists */ };
+  img.onerror = () => {
+    document.getElementById('game').classList.add('missing-bg');
+  };
+  img.src = 'beach.jpg';
+}
+
+function chooseImageUrl(key){
+  // 嘗試使用 images/ 檔案，若不存在則使用內嵌 SVG
+  // 瀏覽器無法同步判斷檔案是否存在，直接回傳檔名；載入時若 404 會換成 fallback
+  return IMAGE_FILES[key];
+}
+
+// 建立一個垃圾 DOM 元素
+function createTrash(typeKey, sizeClass){
+  const el = document.createElement('div');
+  el.className = `trash ${sizeClass}`;
+  el.dataset.type = typeKey;
+  el.dataset.size = sizeClass;
+
+  // 使用 <img> 先嘗試載入外部檔案，若錯誤則改為內嵌 SVG
+  const img = document.createElement('img');
+  img.className = 'svg';
+  img.alt = typeKey;
+  img.draggable = false;
+
+  const tryUrl = chooseImageUrl(typeKey);
+  img.src = tryUrl;
+  img.onerror = function(){
+    // fallback to embedded svg
+    this.onerror = null;
+    this.src = SVG_FALLBACK[typeKey] || '';
+  };
+  el.appendChild(img);
+
+  // 隨機角度
+  const angle = (Math.random() * 60) - 30; // -30 ~ +30 deg
+  el.style.transform = `rotate(${angle}deg)`;
+
+  // 點擊事件：獲得分數並收集
+  el.addEventListener('click', (e) => {
+    if (el.classList.contains('collected')) return;
+    collectTrash(el);
+  });
+
+  return el;
+}
+
+function collectTrash(el){
+  const typeKey = el.dataset.type;
+  const sizeClass = el.dataset.size;
+  const type = TRASH_TYPES.find(t => t.key === typeKey);
+  const points = type ? type.sizes[sizeClass] || 10 : 10;
+
+  // 加分並顯示漂浮數字
+  score += points;
+  collected += 1;
+  updateHUD();
+
+  const rect = el.getBoundingClientRect();
+  showFloatingScore(rect.left + rect.width/2, rect.top + rect.height/2, `+${points}`);
+
+  // 樣式動畫後移除
+  el.classList.add('collected');
+  setTimeout(() => {
+    el.remove();
+  }, 220);
+
+  if (collected >= TOTAL_TRASH) {
+    setTimeout(showWinOverlay, 320);
+  }
+}
+
+function showFloatingScore(x,y,text){
+  const node = document.createElement('div');
+  node.className = 'score-fly';
+  node.style.left = `${x}px`;
+  node.style.top = `${y}px`;
+  node.textContent = text;
+  document.body.appendChild(node);
+  setTimeout(()=> node.remove(), 800);
+}
+
+function updateHUD(){
+  scoreBox.textContent = `分數：${score}`;
+  remainBox.textContent = `剩餘：${Math.max(0, TOTAL_TRASH - collected)}`;
+}
+
+function getRandomPositionWithinBottomHalf(elemWidth, elemHeight){
+  // 視窗尺寸
+  const vw = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0);
+  const vh = Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0);
+
+  // x: 避免溢出左右邊緣
+  const maxLeft = Math.max(0, vw - elemWidth - 12);
+  const left = Math.random() * maxLeft;
+
+  // top: 限制在視窗下半部 (從 50% 到 88% 的區域)
+  const minTop = vh * 0.50;
+  const maxTop = vh * 0.88;
+  const top = Math.random() * (maxTop - minTop) + minTop - elemHeight/2;
+
+  return { left, top };
+}
+
+function spawnAllTrash(){
+  // 先清空
+  trashElements.forEach(t => t.remove && t.remove());
+  trashElements = [];
+  score = 0; collected = 0;
+  updateHUD();
+
+  const sizeClasses = ['small','medium','large'];
+  for (let i=0;i<TOTAL_TRASH;i++){
+    const typeObj = TRASH_TYPES[Math.floor(Math.random() * TRASH_TYPES.length)];
+    const sizeClass = sizeClasses[Math.floor(Math.random() * sizeClasses.length)];
+
+    const el = createTrash(typeObj.key, sizeClass);
+
+    // 先放到 DOM，取得元素尺寸後再決定位置（為避免定位前尺寸為 0）
+    el.style.left = '0px';
+    el.style.top = '0px';
+    playfield.appendChild(el);
+
+    // 依尺寸做微調，確保尺寸和位置合理
+    // 使用 requestAnimationFrame 等待渲染
+    (function place(element){
+      requestAnimationFrame(()=>{
+        const rect = element.getBoundingClientRect();
+        const pos = getRandomPositionWithinBottomHalf(rect.width, rect.height);
+        element.style.left = `${pos.left}px`;
+        element.style.top = `${pos.top}px`;
+        // 隨機微小浮動 scale
+        const s = 0.9 + Math.random()*0.3;
+        const rot = (Math.random()*80)-40;
+        element.style.transform = `rotate(${rot}deg) scale(${s})`;
+      });
+    })(el);
+
+    playfield.appendChild(el);
+    trashElements.push(el);
+  }
+}
+
+/* 視窗大小改變時，我們讓剩下的垃圾重新隨機分布（而非嚴格鎖住位置） */
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  if (resizeTimer) clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(()=> {
+    // 重新微調所有尚未收集的垃圾位置
+    trashElements.forEach(el => {
+      if (el.classList.contains('collected')) return;
+      const rect = el.getBoundingClientRect();
+      const pos = getRandomPositionWithinBottomHalf(rect.width, rect.height);
+      el.style.left = `${pos.left}px`;
+      el.style.top = `${pos.top}px`;
+    });
+  }, 160);
+});
+
+/* 顯示成功畫面 */
+function showWinOverlay(){
+  overlay.classList.add('show');
+  overlay.setAttribute('aria-hidden','false');
+  finalScoreEl.textContent = score;
+  overlayTitle.textContent = '任務成功！';
+  overlayText.innerHTML = `你已清理完海灘。分數：<strong>${score}</strong>`;
+}
+
+/* 下一關（示意）：這裡簡單做成重新產生一次並增加難度(更多垃圾或縮小尺寸) */
+nextBtn.addEventListener('click', () => {
+  overlay.classList.remove('show');
+  overlay.setAttribute('aria-hidden','true');
+  // 目前行為：重新挑戰（保留 TOTAL_TRASH）
+  // 若要實現真正「下一關」，可在這裡改變 TOTAL_TRASH 或垃圾速度等
+  spawnAllTrash();
+});
+retryBtn.addEventListener('click', () => {
+  overlay.classList.remove('show');
+  overlay.setAttribute('aria-hidden','true');
+  spawnAllTrash();
+});
+
+/* 初始啟動 */
+useBackgroundFallbackCheck();
+spawnAllTrash();
+updateHUD();
+
+</script>
+</body>
+</html>
